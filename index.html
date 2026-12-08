@@ -39,15 +39,31 @@ $('foto').onchange=async()=>{const file=$('foto').files[0];if(!file)return;if(!f
 $('productForm').onsubmit=e=>{e.preventDefault();const sku=$('sku').value.trim();if(products.some(p=>p.sku.toLowerCase()===sku.toLowerCase()&&p.id!==editing)){notify('productStatus','Este código já está em uso.',true);return}const item={id:editing||String(Date.now())+'-'+Math.random().toString(36).slice(2),nome:$('nome').value.trim(),sku,preco:Number($('preco').value),estoque:Number($('estoque').value),cor:$('cor').value.trim(),tamanho:$('tamanho').value.trim(),descricao:$('descricao').value.trim(),foto:currentPhoto};const next=editing?products.map(p=>p.id===editing?item:p):[...products,item];if(saveProducts(next)){$('productForm').hidden=true;editing=null;notify('catalogStatus','Produto salvo! Atualize a página para testar se continua aqui.')}}
 function chatMessage(who,message,photo){const el=document.createElement('div');el.className='bubble '+who;el.textContent=message;if(photo){const img=document.createElement('img');img.className='chatthumb';img.src=photo;img.alt='Foto do produto';el.append(img)}$('chatlog').append(el);$('chatlog').scrollTop=$('chatlog').scrollHeight}
 function normalize(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()}
-function reply(message){const q=normalize(message);if(!products.length)return 'Ainda não há produtos cadastrados neste catálogo de demonstração.';const list=products.map(p=>p.nome+' (R$ '+Number(p.preco).toFixed(2).replace('.',',')+')').join('; ');
-if(/quais|catalogo|produtos|opcoes|voces tem|voces vendem|mostrar tudo/.test(q)&&!products.some(p=>normalize(p.nome).split(' ').some(w=>w.length>3&&q.includes(w))))return 'Temos estes produtos cadastrados: '+list+'. Qual deles você gostaria de conhecer?';
-const words=q.split(/[^a-z0-9]+/).filter(w=>w.length>=3&&!['tem','qual','quanto','custa','preco','valor','estoque','produto','vocês','voces','uma','esse','essa','quero','gostaria','tamanho','cor','foto','imagem','disponivel','disponibilidade'].includes(w));
-const ranked=products.map(p=>{const searchable=normalize([p.nome,p.sku,p.cor,p.tamanho,p.descricao].join(' '));const name=normalize(p.nome);let score=0;for(const w of words){if(name.includes(w))score+=3;else if(searchable.includes(w))score+=1}return {p,score}}).sort((a,b)=>b.score-a.score);
-if(!ranked[0].score)return 'Posso consultar os produtos cadastrados: '+list+'. Diga o nome ou código do produto que você procura.';
-if(ranked.length>1&&ranked[0].score===ranked[1].score)return 'Encontrei mais de uma opção possível: '+ranked.filter(x=>x.score===ranked[0].score).map(x=>x.p.nome+' ('+x.p.sku+')').join('; ')+'. Qual delas você quer?';
-const p=ranked[0].p;const details=p.nome+' (código '+p.sku+'), R$ '+Number(p.preco).toFixed(2).replace('.',',')+(p.cor?', cor '+p.cor:'')+(p.tamanho?', tamanho '+p.tamanho:'')+'. '+(Number(p.estoque)>0?'Estoque cadastrado: '+p.estoque+' unidade(s).':'Sem unidades em estoque no cadastro.');
-if(/foto|imagem|ver|mostrar/.test(q))return {text:details+(p.foto?' Aqui está a foto cadastrada.':' Este produto ainda não tem foto cadastrada.'),photo:p.foto};
-return details+' Posso ajudar com outra informação deste produto?'}
+let lastProductId=null;
+function describe(p){return p.nome+' (código '+p.sku+'), R$ '+Number(p.preco).toFixed(2).replace('.',',')+(p.cor?', cor '+p.cor:'')+(p.tamanho?', tamanho '+p.tamanho:'')+'. '+(Number(p.estoque)>0?'Estoque cadastrado: '+p.estoque+' unidade(s).':'Sem unidades em estoque no cadastro.')}
+function reply(message){
+ const q=normalize(message).trim();if(!products.length)return 'Ainda não há produtos cadastrados neste catálogo de demonstração.';
+ const list=products.map(p=>p.nome+' (código '+p.sku+', R$ '+Number(p.preco).toFixed(2).replace('.',',')+')').join('; ');
+ const tokens=q.match(/[a-z0-9-]+/g)||[];
+ const sizeMatch=q.match(/(?:tamanho|tam\.?|numero)\s*(pp|p|m|g|gg|xg|\d{2,3})\b/)||q.match(/\b(pp|p|m|g|gg|xg)\b/);
+ const size=sizeMatch?sizeMatch[1]:null;
+ const codeQuery=q.match(/(?:codigo|cod\.?|sku)\s*[:#-]?\s*([a-z0-9-]+)/);
+ const candidateCode=codeQuery?codeQuery[1]:(/^[a-z0-9-]+$/.test(q)&&/\d/.test(q)?q:null);
+ let matches=[];
+ if(candidateCode){matches=products.filter(p=>{const sku=normalize(p.sku);return sku===candidateCode||sku.endsWith('-'+candidateCode)||sku.replace(/[^a-z0-9]/g,'')===candidateCode});}
+ const ignored=new Set(['tem','qual','quais','quanto','custa','preco','valor','estoque','produto','produtos','voces','uma','um','esse','essa','quero','gostaria','tamanho','tam','cor','foto','imagem','disponivel','disponibilidade','me','mostra','mostrar','pode','por','favor','codigo','cod','sku','do','da','de','no','na','o','a','e','com','eu','ver','tenho','vender','vendem']);
+ const meaningful=tokens.filter(w=>w.length>=3&&!ignored.has(w)&&w!==size&&w!==candidateCode);
+ if(!matches.length&&meaningful.length){const ranked=products.map(p=>{const name=normalize(p.nome),sku=normalize(p.sku),cor=normalize(p.cor),desc=normalize(p.descricao);let score=0;for(const w of meaningful){if(name.includes(w))score+=3;else if(sku.includes(w))score+=3;else if(cor.includes(w)||desc.includes(w))score++}return {p,score}}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score);if(ranked.length)matches=ranked.filter(x=>x.score===ranked[0].score).map(x=>x.p)}
+ if(!matches.length&&size){matches=products.filter(p=>normalize(p.tamanho).split(/[,;/\s]+/).includes(size))}
+ if(!matches.length&&lastProductId&&!candidateCode&&meaningful.length===0){const previous=products.find(p=>p.id===lastProductId);if(previous)matches=[previous]}
+ if(/quais|catalogo|produtos|opcoes|voces tem|voces vendem|mostrar tudo/.test(q)&&!candidateCode&&!size&&meaningful.length===0){lastProductId=null;return 'Temos estes produtos cadastrados: '+list+'. Qual deles você gostaria de conhecer?'}
+ if(!matches.length){if(size)return 'Não encontrei produto com tamanho '+size.toUpperCase()+' no catálogo cadastrado. Você pode informar o nome ou código do produto?';if(candidateCode)return 'Não encontrei o código '+candidateCode+' no catálogo. Confira o código completo do produto.';return 'Posso consultar estes produtos: '+list+'. Qual nome ou código você procura?'}
+ if(size){const sized=matches.filter(p=>normalize(p.tamanho).split(/[,;/\s]+/).includes(size));if(!sized.length)return 'Encontrei '+matches.map(p=>p.nome).join(', ')+', mas não há tamanho '+size.toUpperCase()+' cadastrado para '+(matches.length===1?'esse produto':'esses produtos')+'. Não posso confirmar disponibilidade desse tamanho.';matches=sized}
+ if(matches.length>1){lastProductId=null;return 'Encontrei estas opções: '+matches.map(p=>p.nome+' (código '+p.sku+')').join('; ')+'. Qual delas você quer?'}
+ const p=matches[0];lastProductId=p.id;
+ if(/foto|imagem|ver|mostrar/.test(q))return {text:describe(p)+(p.foto?' Aqui está a foto cadastrada.':' Este produto ainda não tem foto cadastrada.'),photo:p.foto};
+ return describe(p)+' Posso ajudar com outra informação deste produto?'
+}
 $('chatForm').onsubmit=e=>{e.preventDefault();const msg=$('chatInput').value.trim();if(!msg)return;chatMessage('user',msg);$('chatInput').value='';const answer=reply(msg);if(typeof answer==='string')chatMessage('bot',answer);else chatMessage('bot',answer.text,answer.photo)};
 chatMessage('bot','Olá! Bem-vindo ao atendimento de demonstração. Posso mostrar os produtos cadastrados e informar preços e estoque.');
 load();
